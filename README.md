@@ -878,6 +878,22 @@ Total: 49ms (p95 target: <200ms)
 | `DiskUsageHigh` | >80% | P2 — Slack | Archive old audit logs, expand volume |
 | `DeadLetterQueueGrowing` | >10 msgs | P2 — Slack | Investigate failed job payloads |
 
+### Slack Alerting (as built)
+
+The SLA worker reports its own health incidents to a Slack channel, routed by severity from the table above.
+
+| Incident | Detected by | Severity | Slack |
+|---|---|---|---|
+| SLA check fails (`SLAEngineDown`) | Worker, when `runSlaCheck` throws | P1 | Posted with `<!channel>` |
+| Email dead-letter backlog above 10 (`DeadLetterQueueGrowing`) | Worker, after each email dispatch | P2 | Posted, no mention |
+| Email dispatch throws | Worker | P2 | Posted, no mention |
+| Any P3 | — | P3 | Not posted (ticketing not built; logged only) |
+
+- Each incident is posted once when it opens, once more if it escalates to a higher severity, and once when it resolves.
+- Enable by setting `SLACK_WEBHOOK_URL` to a Slack incoming-webhook URL. Without it, incidents are logged as `incident (Slack not configured)`.
+- Messages carry only the first line of the error, so no code excerpts or file paths are posted.
+- Open-incident state is in memory. After a worker restart, an ongoing incident is posted again once.
+
 ### Uptime SLA Targets
 
 | Service Tier | Availability Target | Max Downtime/Month |
@@ -1201,6 +1217,8 @@ flowchart LR
     worker -->|dispatchEmails| notif
     notif -->|send| smtp
     worker --> db
+    slack["Slack channel<br/>(incoming webhook, optional)"]
+    worker -->|P1 / P2 incidents| slack
     redis -.->|future queue| worker
 ```
 
@@ -1218,7 +1236,8 @@ flowchart LR
 | Notifications | `src/server/notifications.ts`, `src/server/email.ts` | In-app notifications; email dispatch with retry, FAILED after 5 attempts |
 | Admin service | `src/server/admin-service.ts` | User roles and status, escalation rules, SLA profiles (Admin only) |
 | Dashboard | `src/server/dashboard.ts`, `src/lib/dashboard-metrics.ts` | Portfolio KPIs and charts, aggregated in memory |
-| SLA worker | `workers/sla-engine/index.ts` | Periodic breach check and email dispatch; a single process |
+| SLA worker | `workers/sla-engine/index.ts` | Periodic breach check, email dispatch and incident reporting; a single process |
+| Incident routing | `src/lib/incident-rules.ts`, `src/server/slack.ts` | Severity routing (P1/P2/P3), open-incident tracking, Slack posts |
 | Database | `prisma/schema.prisma`, `prisma/migrations/` | Single source of truth; migrations 0001–0004 |
 
 ---
@@ -1237,6 +1256,8 @@ These are the current limits of the build. Items marked **Before production** sh
 - Email is sent only when `SMTP_HOST` is set. Without it, `dispatchEmails` leaves rows `PENDING`; in-app notifications still work.
 - The SLA worker is the only process that dispatches email. Run it alongside the web app (`npm run worker:sla`).
 - Escalation is in-app and email only. There are no webhooks, digests, real-time push (SSE), or acknowledgement-based escalation chains yet.
+- Slack receives worker health incidents only. SLA breaches are not sent to Slack, and P1 pages are sent as a channel mention, not a paging service.
+- A failed Slack post is logged, not retried.
 
 **SLA**
 - SLA tracking starts when a case is created. Cases created before Phase 2 have no SLA record; the two seeded active cases are examples.
