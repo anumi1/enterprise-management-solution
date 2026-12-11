@@ -1,0 +1,355 @@
+name: Application CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['terraform/**', '**.md']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['terraform/**', '**.md']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deploy to environment'
+        required: true
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: 'Image tag to deploy (defaults to current SHA)'
+        required: false
+
+env:
+  AWS_REGION: 'us-east-1'
+  NODE_VERSION: '20'
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  # ── Quality Gates ─────────────────────────────────────────────────────────────
+  quality:
+    name: Quality Gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test -- --reporter=verbose --coverage
+        env:
+          CI: true
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  # ── Integration Tests ─────────────────────────────────────────────────────────
+  integration:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: casemanager_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports: ['5432:5432']
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run database migrations
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/casemanager_test
+
+      - name: Integration tests
+        run: npm run test:integration
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/casemanager_test
+          REDIS_URL: redis://localhost:6379
+          NEXTAUTH_SECRET: test-secret-not-for-production
+          CI: true
+
+  # ── Security Scan ─────────────────────────────────────────────────────────────
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Dependency vulnerability scan
+        run: npm audit --audit-level=high
+        continue-on-error: false
+
+      - name: SAST scan (CodeQL)
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: '/language:javascript-typescript'
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ── Build & Push Images ───────────────────────────────────────────────────────
+  build:
+    name: Build Docker Images
+    needs: [quality, integration, security]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      staging_role_arn: ${{ steps.get-roles.outputs.staging_role }}
+      production_role_arn: ${{ steps.get-roles.outputs.production_role }}
+    strategy:
+      matrix:
+        service: [app-server, sla-worker, notification-worker, kb-indexer]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: meta
+        run: |
+          TAG=${{ github.event.inputs.image_tag || github.sha }}
+          echo "image_tag=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Configure AWS credentials (OIDC — staging ECR)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/${{ matrix.service }}/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/casemanager-staging/${{ matrix.service }}:${{ steps.meta.outputs.image_tag }}
+            ${{ steps.login-ecr.outputs.registry }}/casemanager-staging/${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          build-args: |
+            BUILD_VERSION=${{ steps.meta.outputs.image_tag }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: '${{ steps.login-ecr.outputs.registry }}/casemanager-staging/${{ matrix.service }}:${{ steps.meta.outputs.image_tag }}'
+          format: 'sarif'
+          output: 'trivy-results-${{ matrix.service }}.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      - name: Upload Trivy results
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results-${{ matrix.service }}.sarif'
+
+  # ── Deploy to Staging ─────────────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy → Staging
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run DB migrations (staging)
+        run: |
+          aws ecs run-task \
+            --cluster casemanager-staging-cluster \
+            --task-definition casemanager-staging-db-migrate \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ secrets.PRIVATE_SUBNET_IDS_STAGING }}],securityGroups=[${{ secrets.APP_SG_ID_STAGING }}]}" \
+            --overrides '{"containerOverrides":[{"name":"app-server","command":["npx","prisma","migrate","deploy"]}]}' \
+            --wait-for-task-completion
+
+      - name: Create CodeDeploy deployment (Blue/Green)
+        id: deploy
+        run: |
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --application-name casemanager-staging-app-server \
+            --deployment-group-name casemanager-staging-staging \
+            --description "Deploy ${{ env.IMAGE_TAG }} to staging" \
+            --revision "{
+              \"revisionType\": \"AppSpecContent\",
+              \"appSpecContent\": {
+                \"content\": \"{\\\"version\\\":1,\\\"Resources\\\":[{\\\"TargetService\\\":{\\\"Type\\\":\\\"AWS::ECS::Service\\\",\\\"Properties\\\":{\\\"TaskDefinition\\\":\\\"casemanager-staging-app-server\\\",\\\"LoadBalancerInfo\\\":{\\\"ContainerName\\\":\\\"app-server\\\",\\\"ContainerPort\\\":3000}}}}]}\"
+              }
+            }" \
+            --query 'deploymentId' \
+            --output text)
+          echo "deployment_id=$DEPLOYMENT_ID" >> $GITHUB_OUTPUT
+
+      - name: Wait for deployment completion
+        run: |
+          aws deploy wait deployment-successful \
+            --deployment-id ${{ steps.deploy.outputs.deployment_id }}
+          echo "Staging deployment ${{ steps.deploy.outputs.deployment_id }} succeeded"
+
+      - name: Smoke tests against staging
+        run: |
+          STAGING_URL="https://staging.${{ secrets.ROOT_DOMAIN }}"
+          curl -sf "${STAGING_URL}/api/health/ready" | jq .
+          curl -sf "${STAGING_URL}/api/health/deep" | jq .
+
+  # ── Production Approval Gate ─────────────────────────────────────────────────
+  # GitHub Environment "production" has required reviewers configured.
+  # This job pauses until a human approves in the GitHub UI.
+  # This is the HUMAN JUDGMENT GATE for production deployments.
+  deploy-production:
+    name: Deploy → Production (requires approval)
+    needs: [deploy-staging]
+    runs-on: ubuntu-latest
+    environment: production   # ← human approval required here
+    env:
+      IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN_PRODUCTION }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run DB migrations (production)
+        run: |
+          aws ecs run-task \
+            --cluster casemanager-prod-cluster \
+            --task-definition casemanager-prod-db-migrate \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ secrets.PRIVATE_SUBNET_IDS_PRODUCTION }}],securityGroups=[${{ secrets.APP_SG_ID_PRODUCTION }}]}" \
+            --overrides '{"containerOverrides":[{"name":"app-server","command":["npx","prisma","migrate","deploy"]}]}' \
+            --wait-for-task-completion
+
+      - name: Deploy canary to production (10% traffic for 5 minutes)
+        id: canary
+        run: |
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --application-name casemanager-prod-app-server \
+            --deployment-group-name casemanager-prod-production \
+            --description "Canary deploy ${{ env.IMAGE_TAG }} to production" \
+            --revision "{
+              \"revisionType\": \"AppSpecContent\",
+              \"appSpecContent\": {
+                \"content\": \"{\\\"version\\\":1,\\\"Resources\\\":[{\\\"TargetService\\\":{\\\"Type\\\":\\\"AWS::ECS::Service\\\",\\\"Properties\\\":{\\\"TaskDefinition\\\":\\\"casemanager-prod-app-server\\\",\\\"LoadBalancerInfo\\\":{\\\"ContainerName\\\":\\\"app-server\\\",\\\"ContainerPort\\\":3000}}}}]}\"
+              }
+            }" \
+            --query 'deploymentId' \
+            --output text)
+          echo "deployment_id=$DEPLOYMENT_ID" >> $GITHUB_OUTPUT
+          echo "Canary deployment $DEPLOYMENT_ID started — 10% traffic for 5 minutes before full rollout"
+
+      - name: Wait for canary validation
+        run: |
+          aws deploy wait deployment-successful \
+            --deployment-id ${{ steps.canary.outputs.deployment_id }}
+
+      - name: Verify error rate post-deploy
+        run: |
+          ERROR_COUNT=$(aws cloudwatch get-metric-statistics \
+            --namespace AWS/ApplicationELB \
+            --metric-name HTTPCode_Target_5XX_Count \
+            --dimensions Name=LoadBalancer,Value=${{ secrets.ALB_ARN_SUFFIX_PRODUCTION }} \
+            --start-time $(date -u -d '5 minutes ago' +%Y-%m-%dT%H:%M:%SZ) \
+            --end-time $(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            --period 300 \
+            --statistics Sum \
+            --query 'Datapoints[0].Sum // `0`' \
+            --output text)
+
+          if [ "$ERROR_COUNT" -gt "50" ]; then
+            echo "ERROR: 5xx count $ERROR_COUNT exceeds threshold — triggering rollback"
+            aws deploy stop-deployment \
+              --deployment-id ${{ steps.canary.outputs.deployment_id }} \
+              --auto-rollback-enabled
+            exit 1
+          fi
+          echo "Post-deploy error rate OK ($ERROR_COUNT 5xx in last 5 minutes)"
+
+      - name: Notify deployment success
+        if: success()
+        run: |
+          aws sns publish \
+            --topic-arn ${{ secrets.DEPLOYMENT_SNS_ARN_PRODUCTION }} \
+            --message "Production deploy SUCCEEDED: ${{ env.IMAGE_TAG }} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --subject "CaseManager Production Deploy: SUCCESS"
+
+      - name: Notify deployment failure
+        if: failure()
+        run: |
+          aws sns publish \
+            --topic-arn ${{ secrets.DEPLOYMENT_SNS_ARN_PRODUCTION }} \
+            --message "Production deploy FAILED and ROLLED BACK: ${{ env.IMAGE_TAG }}. Check GitHub Actions run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --subject "CaseManager Production Deploy: FAILED — AUTO-ROLLBACK TRIGGERED"

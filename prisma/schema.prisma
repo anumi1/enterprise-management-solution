@@ -1,0 +1,97 @@
+// Phase 1 — Foundation schema.
+// Matches the "Core Schema" in README.md (clients, cases, case_events, users).
+// SLA, assignments and knowledge-base tables arrive in later phases.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  AGENT
+  SUPERVISOR
+  ADMIN
+}
+
+enum CaseStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         Role     @default(AGENT)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  ownedCases  Case[]      @relation("CaseOwner")
+  caseEvents  CaseEvent[]
+
+  @@map("users")
+}
+
+model Client {
+  id        String   @id @default(uuid())
+  name      String
+  tier      String   @default("standard")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  cases Case[]
+
+  @@map("clients")
+}
+
+model Case {
+  id          String     @id @default(uuid())
+  caseNumber  Int        @unique @default(autoincrement()) @map("case_number")
+  clientId    String     @map("client_id")
+  type        String
+  status      CaseStatus @default(OPEN)
+  priority    Priority   @default(MEDIUM)
+  title       String
+  description String     @default("")
+  ownerId     String?    @map("owner_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+  dueAt       DateTime?  @map("due_at")
+  resolvedAt  DateTime?  @map("resolved_at")
+
+  client Client      @relation(fields: [clientId], references: [id])
+  owner  User?       @relation("CaseOwner", fields: [ownerId], references: [id])
+  events CaseEvent[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([ownerId])
+  @@map("cases")
+}
+
+model CaseEvent {
+  id        String   @id @default(uuid())
+  caseId    String   @map("case_id")
+  actorId   String?  @map("actor_id")
+  eventType String   @map("event_type")
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  case  Case  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([caseId, createdAt])
+  @@map("case_events")
+}

@@ -1,0 +1,11 @@
+output "vpc_id"              { value = aws_vpc.main.id }
+output "vpc_cidr"            { value = aws_vpc.main.cidr_block }
+output "public_subnet_ids"   { value = aws_subnet.public[*].id }
+output "private_subnet_ids"  { value = aws_subnet.private[*].id }
+output "database_subnet_ids" { value = aws_subnet.database[*].id }
+output "alb_sg_id"           { value = aws_security_group.alb.id }
+output "app_sg_id"           { value = aws_security_group.app.id }
+output "workers_sg_id"       { value = aws_security_group.workers.id }
+output "database_sg_id"      { value = aws_security_group.database.id }
+output "cache_sg_id"         { value = aws_security_group.cache.id }
+output "nat_gateway_ids"     { value = aws_nat_gateway.main[*].id }
