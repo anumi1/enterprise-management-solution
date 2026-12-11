@@ -15,6 +15,9 @@ export function AppNav() {
           </Link>
           <nav className="flex items-center gap-4 text-sm">
             <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
+              Dashboard
+            </Link>
+            <Link href="/cases" className="text-muted-foreground hover:text-foreground">
               Cases
             </Link>
             <Link href="/cases/new" className="text-muted-foreground hover:text-foreground">

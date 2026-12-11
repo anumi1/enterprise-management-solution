@@ -62,7 +62,7 @@ export default function CasePage({ params }: { params: { id: string } }) {
   if (caseQuery.isError) {
     return (
       <div className="space-y-2">
-        <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href="/cases" className="text-sm text-muted-foreground hover:text-foreground">
           ← Back to cases
         </Link>
         <p role="alert" className="text-red-600">
@@ -88,7 +88,7 @@ export default function CasePage({ params }: { params: { id: string } }) {
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href="/cases" className="text-sm text-muted-foreground hover:text-foreground">
           ← Back to cases
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-3">

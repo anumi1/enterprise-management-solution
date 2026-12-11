@@ -39,7 +39,7 @@ export default function NewCasePage() {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div>
-        <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href="/cases" className="text-sm text-muted-foreground hover:text-foreground">
           ← Back to cases
         </Link>
         <h1 className="mt-1 text-2xl font-semibold">New case</h1>
