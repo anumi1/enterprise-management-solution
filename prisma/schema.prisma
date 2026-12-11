@@ -1,5 +1,6 @@
 // Phase 1 — Foundation: clients, cases, case_events, users (README "Core Schema").
 // Phase 2 — SLA engine: sla_profiles, sla_tracking.
+// Phase 4 — Knowledge base: kb_articles (full-text search vector maintained in SQL).
 // Assignments and knowledge-base tables arrive in later phases.
 
 generator client {
@@ -22,6 +23,12 @@ enum CaseStatus {
   IN_PROGRESS
   RESOLVED
   CLOSED
+}
+
+enum KbStatus {
+  DRAFT
+  REVIEW
+  PUBLISHED
 }
 
 enum SlaStatus {
@@ -48,6 +55,7 @@ model User {
 
   ownedCases  Case[]      @relation("CaseOwner")
   caseEvents  CaseEvent[]
+  kbArticles  KbArticle[]
 
   @@map("users")
 }
@@ -135,4 +143,27 @@ model SlaTracking {
 
   @@index([status])
   @@map("sla_tracking")
+}
+
+// Knowledge base article. Only PUBLISHED articles appear to agents in search or suggestions.
+// search_vector is a tsvector maintained by the application (see kb-service) and indexed with GIN.
+model KbArticle {
+  id              String    @id @default(uuid())
+  sourceCaseId    String?   @map("source_case_id")
+  title           String
+  rootCause       String    @map("root_cause")
+  resolutionSteps String    @map("resolution_steps")
+  tags            String[]  @default([])
+  status          KbStatus  @default(DRAFT)
+  authorId        String    @map("author_id")
+  reviewerId      String?   @map("reviewer_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  publishedAt     DateTime? @map("published_at")
+  searchVector    Unsupported("tsvector")? @map("search_vector")
+
+  author User @relation(fields: [authorId], references: [id])
+
+  @@index([status])
+  @@map("kb_articles")
 }

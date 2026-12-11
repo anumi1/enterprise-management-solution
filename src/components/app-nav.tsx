@@ -20,6 +20,9 @@ export function AppNav() {
             <Link href="/cases" className="text-muted-foreground hover:text-foreground">
               Cases
             </Link>
+            <Link href="/kb" className="text-muted-foreground hover:text-foreground">
+              Knowledge
+            </Link>
             <Link href="/cases/new" className="text-muted-foreground hover:text-foreground">
               New case
             </Link>

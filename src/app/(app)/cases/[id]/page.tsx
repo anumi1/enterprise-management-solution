@@ -6,6 +6,7 @@ import { trpc } from "@/lib/trpc"
 import { STATUS_LABEL, nextStatuses, type CaseStatusValue } from "@/lib/case-rules"
 import { PriorityBadge, SlaBadge, StatusBadge, formatDateTime } from "@/components/badges"
 import { SlaCountdown } from "@/components/sla-countdown"
+import { KbSnippet } from "@/components/kb-snippet"
 
 type Payload = Record<string, unknown>
 
@@ -36,6 +37,7 @@ function describeEvent(eventType: string, payloadValue: unknown): string {
 export default function CasePage({ params }: { params: { id: string } }) {
   const utils = trpc.useUtils()
   const caseQuery = trpc.cases.byId.useQuery({ id: params.id })
+  const similar = trpc.kb.suggestForCase.useQuery({ caseId: params.id })
 
   const refresh = () => {
     void utils.cases.byId.invalidate({ id: params.id })
@@ -186,6 +188,30 @@ export default function CasePage({ params }: { params: { id: string } }) {
             ) : (
               <p className="text-sm text-muted-foreground">No SLA profile applies to this case type.</p>
             )}
+          </section>
+
+          <section className="card space-y-3">
+            <h2 className="font-semibold">Knowledge</h2>
+            {(c.status === "RESOLVED" || c.status === "CLOSED") && (
+              <Link href={`/kb/new?caseId=${c.id}`} className="btn-primary w-full">
+                Capture resolution
+              </Link>
+            )}
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Similar published articles</p>
+              {similar.isLoading && <p className="text-sm text-muted-foreground">Looking…</p>}
+              {similar.data?.length === 0 && <p className="text-sm text-muted-foreground">No similar articles yet.</p>}
+              <ul className="space-y-3">
+                {similar.data?.map((hit) => (
+                  <li key={hit.id} className="space-y-1">
+                    <Link href={`/kb/${hit.id}`} className="text-sm font-medium text-primary hover:underline">
+                      {hit.title}
+                    </Link>
+                    <KbSnippet text={hit.snippet} />
+                  </li>
+                ))}
+              </ul>
+            </div>
           </section>
 
           <section className="card space-y-3">
