@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client"
 import { deriveSlaState, type SlaStateValue } from "@/lib/sla"
+import { notifyForSlaTransition } from "@/server/notifications"
 
 type Tx = Prisma.TransactionClient
 
@@ -34,7 +35,19 @@ export async function syncSlaTracking(
 ): Promise<SlaTransition | null> {
   const tracking = await tx.slaTracking.findUnique({
     where: { caseId },
-    include: { case: { select: { createdAt: true, resolvedAt: true } } },
+    include: {
+      case: {
+        select: {
+          createdAt: true,
+          resolvedAt: true,
+          caseNumber: true,
+          title: true,
+          type: true,
+          priority: true,
+          ownerId: true,
+        },
+      },
+    },
   })
   if (!tracking) return null
 
@@ -65,6 +78,18 @@ export async function syncSlaTracking(
     },
   })
   if (updated.count === 0) return null // another worker moved it first
+
+  if (to === "AT_RISK" || to === "BREACHED") {
+    await notifyForSlaTransition(tx, {
+      caseId,
+      caseNumber: tracking.case.caseNumber,
+      title: tracking.case.title,
+      type: tracking.case.type,
+      priority: tracking.case.priority,
+      ownerId: tracking.case.ownerId,
+      trigger: to,
+    })
+  }
 
   const eventType = EVENT_FOR_STATE[to]
   if (eventType) {

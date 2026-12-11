@@ -2,9 +2,12 @@
 
 import Link from "next/link"
 import { signOut, useSession } from "next-auth/react"
+import { trpc } from "@/lib/trpc"
 
 export function AppNav() {
   const { data: session } = useSession()
+  const unread = trpc.notifications.unreadCount.useQuery(undefined, { refetchInterval: 30_000 })
+  const isAdmin = session?.user?.role === "ADMIN"
 
   return (
     <header className="border-b border-border bg-card">
@@ -26,6 +29,17 @@ export function AppNav() {
             <Link href="/cases/new" className="text-muted-foreground hover:text-foreground">
               New case
             </Link>
+            <Link href="/notifications" className="text-muted-foreground hover:text-foreground">
+              Notifications
+              {unread.data ? (
+                <span className="ml-1 rounded-full bg-red-600 px-1.5 text-xs font-medium text-white">{unread.data}</span>
+              ) : null}
+            </Link>
+            {isAdmin && (
+              <Link href="/admin" className="text-muted-foreground hover:text-foreground">
+                Admin
+              </Link>
+            )}
           </nav>
         </div>
         <div className="flex items-center gap-4 text-sm">

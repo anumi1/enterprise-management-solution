@@ -26,7 +26,7 @@ export const authOptions: NextAuthOptions = {
         const user = await db.user.findUnique({
           where: { email: parsed.data.email.toLowerCase() },
         })
-        if (!user) return null
+        if (!user || !user.active) return null
 
         const ok = await bcrypt.compare(parsed.data.password, user.passwordHash)
         if (!ok) return null

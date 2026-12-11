@@ -2,6 +2,7 @@
 // Run with: npm run worker:sla
 import { db } from "@/lib/db"
 import { runSlaCheck } from "@/server/sla-engine"
+import { dispatchEmails } from "@/server/notifications"
 
 const INTERVAL_MS = Number(process.env.SLA_CHECK_INTERVAL_MS ?? 60_000)
 
@@ -23,6 +24,11 @@ async function tick() {
     })
     for (const t of result.transitions) {
       log("info", "sla transition", { caseId: t.caseId, from: t.from, to: t.to })
+    }
+
+    const mail = await dispatchEmails(db)
+    if (mail.status === "ok" && mail.sent + mail.failed + mail.skipped > 0) {
+      log("info", "notification emails", { sent: mail.sent, failed: mail.failed, skipped: mail.skipped })
     }
   } catch (error) {
     log("error", "sla check failed", { error: error instanceof Error ? error.message : String(error) })

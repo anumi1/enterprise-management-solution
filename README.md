@@ -1147,7 +1147,7 @@ npx prisma studio    # Visual DB browser
 | **2 — SLA Engine** | SLA profiles, countdown, breach detection, escalation alerts | Built (unit, integration and API smoke tests passing) |
 | **3 — Dashboard** | Portfolio view, aging report, workload, SLA health charts | Built (unit, integration and API smoke tests passing) |
 | **4 — Knowledge Base** | Resolution capture, search, similar-case suggestions | Built (unit, integration and API smoke tests passing) |
-| **5 — Admin & Notifications** | User/role management, rule builder, email alerts | Planned |
+| **5 — Admin & Notifications** | User/role management, rule builder, email alerts | Built (unit, integration and API smoke tests passing) |
 
 ---
 

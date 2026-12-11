@@ -118,6 +118,17 @@ async function main() {
     })
   }
 
+  // Default escalation rules, created only if the table is empty.
+  if ((await db.escalationRule.count()) === 0) {
+    await db.escalationRule.createMany({
+      data: [
+        { name: "Warn case owner when at risk", trigger: "AT_RISK", recipient: "OWNER" },
+        { name: "Escalate breaches to supervisors", trigger: "BREACHED", recipient: "SUPERVISORS" },
+        { name: "Critical breaches to admins", trigger: "BREACHED", minPriority: "CRITICAL", recipient: "ADMINS" },
+      ],
+    })
+  }
+
   console.log("Seed complete: admin, agent, clients and sample cases are in place.")
 }
 

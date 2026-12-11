@@ -1,6 +1,7 @@
 // Phase 1 — Foundation: clients, cases, case_events, users (README "Core Schema").
 // Phase 2 — SLA engine: sla_profiles, sla_tracking.
 // Phase 4 — Knowledge base: kb_articles (full-text search vector maintained in SQL).
+// Phase 5 — Admin and notifications: user activation, escalation rules, notifications.
 // Assignments and knowledge-base tables arrive in later phases.
 
 generator client {
@@ -23,6 +24,24 @@ enum CaseStatus {
   IN_PROGRESS
   RESOLVED
   CLOSED
+}
+
+enum EscalationTrigger {
+  AT_RISK
+  BREACHED
+}
+
+enum EscalationRecipient {
+  OWNER
+  SUPERVISORS
+  ADMINS
+}
+
+enum EmailStatus {
+  PENDING
+  SENT
+  SKIPPED
+  FAILED
 }
 
 enum KbStatus {
@@ -51,11 +70,13 @@ model User {
   name         String
   passwordHash String   @map("password_hash")
   role         Role     @default(AGENT)
+  active       Boolean  @default(true)
   createdAt    DateTime @default(now()) @map("created_at")
 
   ownedCases  Case[]      @relation("CaseOwner")
   caseEvents  CaseEvent[]
   kbArticles  KbArticle[]
+  notifications Notification[]
 
   @@map("users")
 }
@@ -166,4 +187,42 @@ model KbArticle {
 
   @@index([status])
   @@map("kb_articles")
+}
+
+// Rule: when an SLA moves to the trigger state, notify the chosen recipients.
+// caseType null = any case type; minPriority null = any priority.
+model EscalationRule {
+  id          String              @id @default(uuid())
+  name        String
+  trigger     EscalationTrigger
+  caseType    String?             @map("case_type")
+  minPriority Priority?           @map("min_priority")
+  recipient   EscalationRecipient
+  active      Boolean             @default(true)
+  createdAt   DateTime            @default(now()) @map("created_at")
+
+  @@map("escalation_rules")
+}
+
+// In-app notification, also emailed when SMTP is configured.
+// One notification per user, case and kind, so repeated checks never duplicate.
+model Notification {
+  id          String      @id @default(uuid())
+  userId      String      @map("user_id")
+  caseId      String?     @map("case_id")
+  kind        String
+  title       String
+  body        String
+  createdAt   DateTime    @default(now()) @map("created_at")
+  readAt      DateTime?   @map("read_at")
+  emailStatus EmailStatus @default(PENDING) @map("email_status")
+  emailAttempts Int       @default(0) @map("email_attempts")
+  emailedAt   DateTime?   @map("emailed_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, caseId, kind])
+  @@index([userId, readAt])
+  @@index([emailStatus])
+  @@map("notifications")
 }
