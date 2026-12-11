@@ -18,6 +18,8 @@ A professional-grade case management system for professional services firms hand
 10. [Security Architecture](#security-architecture)
 11. [Infrastructure & Deployment](#infrastructure--deployment)
 12. [Getting Started](#getting-started)
+13. [Architecture As Built](#architecture-as-built)
+14. [Things to Know](#things-to-know)
 
 ---
 
@@ -1148,6 +1150,117 @@ npx prisma studio    # Visual DB browser
 | **3 — Dashboard** | Portfolio view, aging report, workload, SLA health charts | Built (unit, integration and API smoke tests passing) |
 | **4 — Knowledge Base** | Resolution capture, search, similar-case suggestions | Built (unit, integration and API smoke tests passing) |
 | **5 — Admin & Notifications** | User/role management, rule builder, email alerts | Built (unit, integration and API smoke tests passing) |
+
+---
+
+## Architecture As Built
+
+This diagram shows the services that exist in the code today. The full target design (CDN, AWS, Kubernetes, observability stack) is described in the sections above.
+
+```mermaid
+flowchart LR
+    user(["Browser<br/>(staff user)"])
+
+    subgraph app ["Next.js 14 App Server (src/)"]
+        pages["Pages: login, dashboard, cases,<br/>kb, notifications, admin<br/>(App Router, route group app)"]
+        auth["Auth service<br/>NextAuth v4, credentials,<br/>JWT sessions, /api/auth"]
+        mw["Middleware<br/>protects /dashboard and /cases"]
+        trpc["tRPC API service<br/>/api/trpc, superjson, Zod"]
+        subgraph domain ["Domain services (src/server)"]
+            cases["case-service"]
+            sla["sla-engine<br/>(sync on every change)"]
+            kbs["kb-service<br/>(drafts, review, publish, search)"]
+            notif["notifications<br/>(in-app + email dispatch)"]
+            adm["admin-service<br/>(users, rules, SLA profiles)"]
+            dash["dashboard<br/>(portfolio metrics)"]
+        end
+        rules["Pure rule modules (src/lib)<br/>case-rules, sla, kb-rules,<br/>notification-rules, dashboard-metrics"]
+    end
+
+    worker["SLA Engine Worker<br/>(workers/sla-engine, every 60 s)<br/>runSlaCheck + dispatchEmails"]
+    db[("PostgreSQL 15<br/>cases, sla_tracking, kb_articles<br/>(tsvector + GIN), notifications,<br/>escalation_rules, users")]
+    smtp["SMTP server<br/>(optional; Nodemailer 7)"]
+    redis["Redis 7<br/>(planned; in docker-compose only)"]
+
+    user -->|HTTPS| mw --> pages
+    pages -->|tRPC over HTTP| trpc
+    pages -->|sign in| auth
+    auth -->|user lookup, bcrypt| db
+    trpc --> cases & kbs & notif & adm & dash
+    cases --> sla
+    cases --> db
+    kbs --> db
+    notif --> db
+    adm --> db
+    dash --> db
+    sla --> notif
+    sla --> rules
+    cases --> rules
+    kbs --> rules
+    worker -->|runSlaCheck| sla
+    worker -->|dispatchEmails| notif
+    notif -->|send| smtp
+    worker --> db
+    redis -.->|future queue| worker
+```
+
+### Service Responsibilities
+
+| Service | Where | Responsibility |
+|---|---|---|
+| Pages | `src/app/(app)/`, `src/app/login/` | Server-rendered App Router pages and client components |
+| Auth service | `src/lib/auth.ts`, `/api/auth/[...nextauth]` | Credentials sign-in; inactive users rejected at sign-in |
+| Middleware | `src/middleware.ts` | Redirects anonymous users to `/login` |
+| tRPC API | `src/server/trpc.ts`, `/api/trpc/[trpc]` | Typed API; `protectedProcedure` checks the session |
+| Case service | `src/server/case-service.ts` | Case lifecycle, ownership, status transitions, timeline |
+| SLA engine | `src/server/sla-engine.ts`, `src/lib/sla.ts` | ON_TRACK / AT_RISK / BREACHED / MET; writes timeline events and notifications |
+| KB service | `src/server/kb-service.ts` | Draft, review, publish (Supervisor/Admin), keyword search |
+| Notifications | `src/server/notifications.ts`, `src/server/email.ts` | In-app notifications; email dispatch with retry, FAILED after 5 attempts |
+| Admin service | `src/server/admin-service.ts` | User roles and status, escalation rules, SLA profiles (Admin only) |
+| Dashboard | `src/server/dashboard.ts`, `src/lib/dashboard-metrics.ts` | Portfolio KPIs and charts, aggregated in memory |
+| SLA worker | `workers/sla-engine/index.ts` | Periodic breach check and email dispatch; a single process |
+| Database | `prisma/schema.prisma`, `prisma/migrations/` | Single source of truth; migrations 0001–0004 |
+
+---
+
+## Things to Know
+
+These are the current limits of the build. Items marked **Before production** should be resolved before real use.
+
+**Security**
+- **Before production:** the seed admin and agent accounts use the password `ChangeMe-Now-123` (set by `SEED_ADMIN_PASSWORD`). Change it or do not seed.
+- A deactivated user is rejected at sign-in only. An existing session stays valid until its JWT expires.
+- Role changes take effect on the next sign-in, because the role is stored in the JWT.
+- `reviewerId` on knowledge base articles is a plain column, not a foreign key.
+
+**Email and notifications**
+- Email is sent only when `SMTP_HOST` is set. Without it, `dispatchEmails` leaves rows `PENDING`; in-app notifications still work.
+- The SLA worker is the only process that dispatches email. Run it alongside the web app (`npm run worker:sla`).
+- Escalation is in-app and email only. There are no webhooks, digests, real-time push (SSE), or acknowledgement-based escalation chains yet.
+
+**SLA**
+- SLA tracking starts when a case is created. Cases created before Phase 2 have no SLA record; the two seeded active cases are examples.
+- SLA profile changes apply only to newly opened cases.
+- The worker checks every 60 seconds, so a breach can be recorded up to a minute late.
+
+**Knowledge base**
+- Search is keyword-based (PostgreSQL full-text search). There are no AI suggestions.
+- Search indexing is synchronous inside the request. The spec calls for a queue; Redis is not used yet.
+
+**Dashboard and scale**
+- Dashboard metrics aggregate in memory from a single query. This is fine for the seeded volume and should move to SQL aggregates before large data sets.
+- The `/dashboard` bundle is about 105 kB, mostly Recharts.
+- Dark mode is not implemented.
+
+**Infrastructure**
+- `docker-compose.yml` (PostgreSQL 15, Redis 7) has not been verified here because Docker is not installed on the build machine.
+- Local development used an embedded PostgreSQL 15 on port 54329. Port 5432 was blocked on that machine.
+- Terraform, the CI pipeline and the container images from the spec are not built yet.
+
+**Testing**
+- Unit tests: `npm test`. Integration tests need a running PostgreSQL: `npm run test:integration` with `DATABASE_URL` set.
+- Verified for every phase: typecheck, lint, production build, unit and integration tests, and an API smoke test (26 checks).
+- Page screenshots were checked for the dashboard and a case page. The admin and notifications pages were built but not visually reviewed.
 
 ---
 
