@@ -18,8 +18,9 @@ A professional-grade case management system for professional services firms hand
 10. [Security Architecture](#security-architecture)
 11. [Infrastructure & Deployment](#infrastructure--deployment)
 12. [Getting Started](#getting-started)
-13. [Architecture As Built](#architecture-as-built)
-14. [Things to Know](#things-to-know)
+13. [Technology Stack](#technology-stack)
+14. [Architecture As Built](#architecture-as-built)
+15. [Things to Know](#things-to-know)
 
 ---
 
@@ -1169,6 +1170,79 @@ npx prisma studio    # Visual DB browser
 | **3 — Dashboard** | Portfolio view, aging report, workload, SLA health charts | Built (unit, integration and API smoke tests passing) |
 | **4 — Knowledge Base** | Resolution capture, search, similar-case suggestions | Built (unit, integration and API smoke tests passing) |
 | **5 — Admin & Notifications** | User/role management, rule builder, email alerts | Built (unit, integration and API smoke tests passing) |
+
+---
+
+## Technology Stack
+
+### Used in the Build
+
+**Application and UI**
+
+| Technology | Version | Where | Why |
+|---|---|---|---|
+| Next.js (App Router) | 14.2 | `src/app/`, `src/middleware.ts` | One framework for server-rendered pages, API routes, middleware and the production build. Route groups share the signed-in layout. Typed routes catch broken links at compile time. |
+| React | 18.3 | All UI | The component model Next.js uses. Client components are used only where state or charts need them. |
+| TypeScript | 5.5 | Whole project | Strict mode with `noUncheckedIndexedAccess`. Types flow from the database schema through the API to the UI, so a mismatch fails the build, not a user. |
+| Tailwind CSS | 3.4 | `globals.css`, `tailwind.config.ts` | Utility classes keep styling in the markup, with a few shared component classes (`.btn`, `.card`, `.field`). `@tailwindcss/forms` and `tailwindcss-animate` are loaded as plugins. |
+| Recharts | 2.15 | `src/components/dashboard-charts.tsx` | Simple React charts for the dashboard. Every chart has a table alternative and animations are off, so the data reads the same for everyone. |
+| TanStack Query | 5 | `src/app/providers.tsx` | Caching and background refetch. The unread-notification badge polls every 30 seconds through it. |
+| react-hook-form + Zod resolver | 7 / 3 | `src/app/(app)/cases/new/page.tsx` | Form state for the new-case form. The same Zod schema validates in the browser and on the server. |
+
+**API and data**
+
+| Technology | Version | Where | Why |
+|---|---|---|---|
+| tRPC | 11 | `src/server/trpc.ts`, `src/server/routers/` | Typed procedures called from the UI with no code generation and no hand-written REST contracts. `protectedProcedure` enforces sign-in in one place. |
+| superjson | 2 | tRPC transformer | Carries `Date` values across the wire. Without it, every date would need manual conversion. |
+| Zod | 3 | `src/lib/*-rules.ts` | Input validation shared by client and server. Rule modules are pure, so they run in the browser and in unit tests without a database. |
+| PostgreSQL | 15 | All persistent data | Transactions, conditional `UPDATE`s for optimistic concurrency (claims, status changes, SLA transitions), and built-in full-text search for the knowledge base. |
+| Prisma | 5.22 | `prisma/schema.prisma`, `prisma/migrations/` | Typed queries from the schema, versioned SQL migrations, and `$executeRaw` for the `tsvector` column and GIN index that Prisma cannot model. |
+
+**Auth and security**
+
+| Technology | Version | Where | Why |
+|---|---|---|---|
+| NextAuth.js | 4 | `src/lib/auth.ts`, `/api/auth` | Credentials sign-in with JWT sessions. The role is stored in the token, so authorization checks need no database lookup per request. |
+| bcryptjs | 2.4 | Password hashing | Pure JavaScript, so it installs without a native build step. Cost 12 for new users. |
+| Content-Security-Policy and security headers | — | `next.config.mjs` | Set on every response to limit script injection and framing. |
+
+**Notifications and workers**
+
+| Technology | Version | Where | Why |
+|---|---|---|---|
+| Nodemailer | 7 | `src/server/email.ts` | Sends email over SMTP. Version 7 is required because `next-auth` declares a peer dependency on it; Nodemailer 10 fails installation. |
+| Slack incoming webhooks | — | `src/server/slack.ts` | Posts SLA breaches and worker incidents to a channel with no extra SDK. |
+| tsx | 4 | `npm run worker:sla` | Runs the TypeScript worker directly, so the worker shares source with the web app. |
+
+**Tooling and delivery**
+
+| Technology | Version | Where | Why |
+|---|---|---|---|
+| Vitest | 2.1 | `vitest.config.ts`, `*.test.ts` | Fast unit tests. Integration tests against a real PostgreSQL run in a separate config (`vitest.integration.config.ts`), so `npm test` needs no database. |
+| @vitest/coverage-v8 | 2.1 | `npm run test -- --coverage` | Coverage reports from the same test runner. |
+| ESLint (`next/core-web-vitals`) | 8 | `.eslintrc.json` | Next.js lint rules, including hook and image checks. |
+| Docker Compose | — | `docker-compose.yml` | Runs PostgreSQL 15 and Redis 7 for local development. Not yet verified on this machine. |
+
+### Declared but Not Yet Used
+
+These packages are in `package.json` but no source file imports them. Each is either planned for a later phase in the README or left over. Remove any that will not be used.
+
+| Package | Intended use (per the README) | Status |
+|---|---|---|
+| `@aws-sdk/client-s3`, `s3-request-presigner` | Attachments in object storage | Not built |
+| `@aws-sdk/client-secrets-manager`, `client-sqs` | Secrets and queue on AWS | Not built |
+| `@anthropic-ai/sdk`, `ai` | AI routing and reply drafts (Design Decisions Q1, Q2) | Not built; the README makes AI drafting optional and human-reviewed |
+| `ioredis` | Redis queue for background jobs | Not built; the SLA worker runs on a timer |
+| `winston` | Structured logging | Not built; workers log JSON to the console |
+| `@radix-ui/*`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` | Shared UI primitives and icons | Not used; the UI uses plain classes |
+| `@auth/prisma-adapter` | Database-backed sessions | Not used; sessions are JWT |
+| `date-fns` | Date formatting | Not used; formatting uses `Intl` |
+| `@trpc/next` | Next.js-specific tRPC helpers | Not used; the App Router client is in `src/lib/trpc.ts` |
+| `@testing-library/react`, `jest-dom`, `@vitejs/plugin-react` | Component tests | Not used; no component tests yet |
+| `prettier` | Formatting | Not configured |
+
+The `worker:notification` and `worker:kb` scripts in `package.json` point to files that do not exist.
 
 ---
 
