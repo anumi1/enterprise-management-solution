@@ -1,11 +1,12 @@
 // SLA worker: checks open cases every minute, records AT_RISK and BREACHED transitions,
-// dispatches notification emails, and reports its own health incidents to Slack.
+// dispatches notification emails, posts SLA breaches and its own health incidents to Slack.
 // Run with: npm run worker:sla
 import { db } from "@/lib/db"
 import { runSlaCheck } from "@/server/sla-engine"
 import { dispatchEmails } from "@/server/notifications"
 import { IncidentTracker, formatIncidentMessage, ROUTE_FOR, type Problem } from "@/lib/incident-rules"
 import { postToSlack, slackConfigured } from "@/server/slack"
+import { sendPendingBreachAlerts } from "@/server/sla-alerts"
 
 const INTERVAL_MS = Number(process.env.SLA_CHECK_INTERVAL_MS ?? 60_000)
 /** Runbook: DeadLetterQueueGrowing fires above 10 messages. */
@@ -91,6 +92,24 @@ async function dispatchNotificationEmails() {
   }
 }
 
+async function sendBreachAlerts() {
+  try {
+    const result = await sendPendingBreachAlerts(db)
+    if (result.status === "ok" && result.sent > 0) {
+      log("info", "breach alerts sent to Slack", { sent: result.sent })
+    }
+    await report(
+      "sla-breach-alerts",
+      result.status === "ok" && result.failed > 0
+        ? { severity: "P2", summary: "SLA breach alerts could not be posted to Slack; retrying on the next run" }
+        : null,
+    )
+  } catch (error) {
+    log("error", "breach alert check failed", { error: errorMessage(error) })
+    await report("sla-breach-alerts", { severity: "P2", summary: `SLA breach alert check failed: ${errorMessage(error)}` })
+  }
+}
+
 async function tick() {
   // Skip a tick if the previous one is still running, so checks never overlap.
   if (running) return
@@ -98,7 +117,10 @@ async function tick() {
   try {
     const slaOk = await checkSla()
     // Without a working database there is nothing to dispatch; the P1 above already covers it.
-    if (slaOk) await dispatchNotificationEmails()
+    if (slaOk) {
+      await dispatchNotificationEmails()
+      await sendBreachAlerts()
+    }
   } finally {
     running = false
   }
