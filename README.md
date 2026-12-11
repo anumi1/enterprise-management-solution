@@ -1224,25 +1224,11 @@ npx prisma studio    # Visual DB browser
 | ESLint (`next/core-web-vitals`) | 8 | `.eslintrc.json` | Next.js lint rules, including hook and image checks. |
 | Docker Compose | — | `docker-compose.yml` | Runs PostgreSQL 15 and Redis 7 for local development. Not yet verified on this machine. |
 
-### Declared but Not Yet Used
+### Removed Unused Packages
 
-These packages are in `package.json` but no source file imports them. Each is either planned for a later phase in the README or left over. Remove any that will not be used.
+Thirty packages declared in `package.json` were not imported by any source file and have been removed. They were the AWS SDK clients, the Anthropic SDK and `ai`, `ioredis`, `winston`, the Radix UI primitives, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`, `@auth/prisma-adapter`, `date-fns`, `@trpc/next`, the Testing Library packages, `@vitejs/plugin-react` and `prettier`. Add them back when the feature that needs them is built. The features they were for (object storage, AI drafting, a Redis queue, structured logging) are still in the README spec and not yet built.
 
-| Package | Intended use (per the README) | Status |
-|---|---|---|
-| `@aws-sdk/client-s3`, `s3-request-presigner` | Attachments in object storage | Not built |
-| `@aws-sdk/client-secrets-manager`, `client-sqs` | Secrets and queue on AWS | Not built |
-| `@anthropic-ai/sdk`, `ai` | AI routing and reply drafts (Design Decisions Q1, Q2) | Not built; the README makes AI drafting optional and human-reviewed |
-| `ioredis` | Redis queue for background jobs | Not built; the SLA worker runs on a timer |
-| `winston` | Structured logging | Not built; workers log JSON to the console |
-| `@radix-ui/*`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` | Shared UI primitives and icons | Not used; the UI uses plain classes |
-| `@auth/prisma-adapter` | Database-backed sessions | Not used; sessions are JWT |
-| `date-fns` | Date formatting | Not used; formatting uses `Intl` |
-| `@trpc/next` | Next.js-specific tRPC helpers | Not used; the App Router client is in `src/lib/trpc.ts` |
-| `@testing-library/react`, `jest-dom`, `@vitejs/plugin-react` | Component tests | Not used; no component tests yet |
-| `prettier` | Formatting | Not configured |
-
-The `worker:notification` and `worker:kb` scripts in `package.json` point to files that do not exist.
+The `worker:notification` and `worker:kb` scripts pointed to files that do not exist and have been removed. The SLA worker (`npm run worker:sla`) is the only worker.
 
 ---
 
