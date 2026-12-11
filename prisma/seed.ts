@@ -38,7 +38,24 @@ async function main() {
     create: { id: "00000000-0000-0000-0000-000000000001", name: "Globex Ltd", tier: "standard" },
   })
 
+  // SLA profiles: one per case type (response and resolution windows, in minutes).
+  const profiles = [
+    { caseType: "Investigation", responseMinutes: 60, resolutionMinutes: 480 },
+    { caseType: "Support ticket", responseMinutes: 30, resolutionMinutes: 240 },
+    { caseType: "Compliance review", responseMinutes: 240, resolutionMinutes: 2880 },
+    { caseType: "Client request", responseMinutes: 120, resolutionMinutes: 1440 },
+    { caseType: "Other", responseMinutes: 240, resolutionMinutes: 2880 },
+  ]
+  for (const p of profiles) {
+    await db.slaProfile.upsert({ where: { caseType: p.caseType }, update: p, create: p })
+  }
+
+  const profileFor = (caseType: string) => db.slaProfile.findUniqueOrThrow({ where: { caseType } })
+  const supportProfile = await profileFor("Support ticket")
+  const complianceProfile = await profileFor("Compliance review")
+
   if ((await db.case.count()) === 0) {
+    const now = Date.now()
     await db.case.create({
       data: {
         clientId: acme.id,
@@ -48,6 +65,13 @@ async function main() {
         title: "Login failures for EU users",
         description: "Several EU customers report repeated login failures since Tuesday.",
         ownerId: agent.id,
+        sla: {
+          create: {
+            profileId: supportProfile.id,
+            responseDue: new Date(now + supportProfile.responseMinutes * 60_000),
+            resolutionDue: new Date(now + supportProfile.resolutionMinutes * 60_000),
+          },
+        },
         events: {
           create: [
             {
@@ -74,6 +98,13 @@ async function main() {
         priority: Priority.MEDIUM,
         title: "Quarterly access review",
         description: "Review user access for the finance tooling.",
+        sla: {
+          create: {
+            profileId: complianceProfile.id,
+            responseDue: new Date(now + complianceProfile.responseMinutes * 60_000),
+            resolutionDue: new Date(now + complianceProfile.resolutionMinutes * 60_000),
+          },
+        },
         events: {
           create: [
             {

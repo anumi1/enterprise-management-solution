@@ -44,6 +44,11 @@ function fakeDb(initial: Partial<Row>) {
         events.push(data)
         return data
       },
+      findFirst: async () => null,
+    },
+    // These cases have no SLA profile, so there is no tracking row to update.
+    slaTracking: {
+      findUnique: async () => null,
     },
   }
 

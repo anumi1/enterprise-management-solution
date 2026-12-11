@@ -4,6 +4,7 @@ import {
   type CaseStatusValue,
   type PriorityValue,
 } from "@/lib/case-rules"
+import type { SlaStateValue } from "@/lib/sla"
 
 const STATUS_STYLE: Record<CaseStatusValue, string> = {
   OPEN: "bg-blue-50 text-blue-700 ring-blue-200",
@@ -31,6 +32,30 @@ export function StatusBadge({ status }: { status: CaseStatusValue }) {
 
 export function PriorityBadge({ priority }: { priority: PriorityValue }) {
   return <span className={`text-sm ${PRIORITY_STYLE[priority]}`}>{PRIORITY_LABEL[priority]}</span>
+}
+
+const SLA_LABEL: Record<SlaStateValue, string> = {
+  ON_TRACK: "On track",
+  AT_RISK: "At risk",
+  BREACHED: "Breached",
+  MET: "Met",
+}
+
+const SLA_STYLE: Record<SlaStateValue, string> = {
+  ON_TRACK: "bg-green-50 text-green-700 ring-green-200",
+  AT_RISK: "bg-amber-50 text-amber-700 ring-amber-200",
+  BREACHED: "bg-red-50 text-red-700 ring-red-200",
+  MET: "bg-gray-100 text-gray-600 ring-gray-200",
+}
+
+export function SlaBadge({ status }: { status: SlaStateValue }) {
+  return (
+    <span
+      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${SLA_STYLE[status]}`}
+    >
+      {SLA_LABEL[status]}
+    </span>
+  )
 }
 
 export function formatDateTime(value: Date | string | null | undefined): string {

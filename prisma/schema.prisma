@@ -1,6 +1,6 @@
-// Phase 1 — Foundation schema.
-// Matches the "Core Schema" in README.md (clients, cases, case_events, users).
-// SLA, assignments and knowledge-base tables arrive in later phases.
+// Phase 1 — Foundation: clients, cases, case_events, users (README "Core Schema").
+// Phase 2 — SLA engine: sla_profiles, sla_tracking.
+// Assignments and knowledge-base tables arrive in later phases.
 
 generator client {
   provider = "prisma-client-js"
@@ -22,6 +22,13 @@ enum CaseStatus {
   IN_PROGRESS
   RESOLVED
   CLOSED
+}
+
+enum SlaStatus {
+  ON_TRACK
+  AT_RISK
+  BREACHED
+  MET
 }
 
 enum Priority {
@@ -74,6 +81,7 @@ model Case {
   client Client      @relation(fields: [clientId], references: [id])
   owner  User?       @relation("CaseOwner", fields: [ownerId], references: [id])
   events CaseEvent[]
+  sla    SlaTracking?
 
   @@index([status])
   @@index([clientId])
@@ -94,4 +102,37 @@ model CaseEvent {
 
   @@index([caseId, createdAt])
   @@map("case_events")
+}
+
+// One SLA profile per case type. Minutes are measured from case creation.
+model SlaProfile {
+  id                String   @id @default(uuid())
+  caseType          String   @unique @map("case_type")
+  responseMinutes   Int      @map("response_minutes")
+  resolutionMinutes Int      @map("resolution_minutes")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  trackings SlaTracking[]
+
+  @@map("sla_profiles")
+}
+
+// Deadlines and current SLA state for a case. Created when the case is opened.
+model SlaTracking {
+  id              String    @id @default(uuid())
+  caseId          String    @unique @map("case_id")
+  profileId       String    @map("profile_id")
+  responseDue     DateTime  @map("response_due")
+  resolutionDue   DateTime  @map("resolution_due")
+  firstResponseAt DateTime? @map("first_response_at")
+  status          SlaStatus @default(ON_TRACK)
+  atRiskAt        DateTime? @map("at_risk_at")
+  breachedAt      DateTime? @map("breached_at")
+  lastCheckedAt   DateTime? @map("last_checked_at")
+
+  case    Case       @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  profile SlaProfile @relation(fields: [profileId], references: [id])
+
+  @@index([status])
+  @@map("sla_tracking")
 }

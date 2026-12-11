@@ -4,7 +4,8 @@ import Link from "next/link"
 import { useState, type FormEvent } from "react"
 import { trpc } from "@/lib/trpc"
 import { STATUS_LABEL, nextStatuses, type CaseStatusValue } from "@/lib/case-rules"
-import { PriorityBadge, StatusBadge, formatDateTime } from "@/components/badges"
+import { PriorityBadge, SlaBadge, StatusBadge, formatDateTime } from "@/components/badges"
+import { SlaCountdown } from "@/components/sla-countdown"
 
 type Payload = Record<string, unknown>
 
@@ -23,6 +24,10 @@ function describeEvent(eventType: string, payloadValue: unknown): string {
       return "Claimed the case"
     case "case.note_added":
       return String(p.body ?? "")
+    case "sla.at_risk":
+      return "SLA at risk: 75% of the window has passed."
+    case "sla.breached":
+      return "SLA breached: escalation level 2 recorded."
     default:
       return eventType
   }
@@ -141,6 +146,48 @@ export default function CasePage({ params }: { params: { id: string } }) {
         </div>
 
         <aside className="space-y-6">
+          <section className="card space-y-3">
+            <h2 className="font-semibold">SLA</h2>
+            {c.sla ? (
+              <>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">Status</span>
+                  <SlaBadge status={c.sla.status} />
+                </div>
+                <dl className="grid grid-cols-1 gap-2 text-sm">
+                  <div>
+                    <dt className="text-muted-foreground">First response due</dt>
+                    <dd>
+                      {formatDateTime(c.sla.responseDue)}
+                      {c.sla.firstResponseAt ? (
+                        <span className="ml-2 text-xs text-green-700">
+                          responded {formatDateTime(c.sla.firstResponseAt)}
+                        </span>
+                      ) : c.status !== "RESOLVED" && c.status !== "CLOSED" ? (
+                        <span className="ml-2 text-xs">
+                          <SlaCountdown due={c.sla.responseDue} />
+                        </span>
+                      ) : null}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Resolution due</dt>
+                    <dd>
+                      {formatDateTime(c.sla.resolutionDue)}
+                      {c.status !== "RESOLVED" && c.status !== "CLOSED" && c.sla.status !== "MET" && (
+                        <span className="ml-2 text-xs">
+                          <SlaCountdown due={c.sla.resolutionDue} />
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">No SLA profile applies to this case type.</p>
+            )}
+          </section>
+
           <section className="card space-y-3">
             <h2 className="font-semibold">Ownership</h2>
             {c.owner ? (

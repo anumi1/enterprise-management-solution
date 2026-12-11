@@ -4,7 +4,8 @@ import Link from "next/link"
 import { useState } from "react"
 import { trpc } from "@/lib/trpc"
 import { CASE_STATUSES, STATUS_LABEL, type CaseStatusValue } from "@/lib/case-rules"
-import { PriorityBadge, StatusBadge, formatDateTime } from "@/components/badges"
+import { PriorityBadge, SlaBadge, StatusBadge, formatDateTime } from "@/components/badges"
+import { SlaCountdown } from "@/components/sla-countdown"
 
 export default function DashboardPage() {
   const [status, setStatus] = useState<CaseStatusValue | "">("")
@@ -43,6 +44,7 @@ export default function DashboardPage() {
               <th className="px-4 py-2">Type</th>
               <th className="px-4 py-2">Status</th>
               <th className="px-4 py-2">Priority</th>
+              <th className="px-4 py-2">SLA</th>
               <th className="px-4 py-2">Owner</th>
               <th className="px-4 py-2">Created</th>
             </tr>
@@ -83,6 +85,20 @@ export default function DashboardPage() {
                 </td>
                 <td className="px-4 py-2">
                   <PriorityBadge priority={c.priority} />
+                </td>
+                <td className="px-4 py-2">
+                  {c.sla ? (
+                    <div className="space-y-0.5">
+                      <SlaBadge status={c.sla.status} />
+                      {c.sla.status !== "MET" && c.status !== "RESOLVED" && c.status !== "CLOSED" && (
+                        <div className="text-xs text-muted-foreground">
+                          <SlaCountdown due={c.sla.firstResponseAt ? c.sla.resolutionDue : c.sla.responseDue} />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </td>
                 <td className="px-4 py-2">{c.owner?.name ?? "Unassigned"}</td>
                 <td className="px-4 py-2 text-muted-foreground">{formatDateTime(c.createdAt)}</td>

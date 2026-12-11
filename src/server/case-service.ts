@@ -1,9 +1,14 @@
 import { TRPCError } from "@trpc/server"
 import type { PrismaClient, Role } from "@prisma/client"
 import { canTransition, type CaseStatusValue, type CreateCaseInput } from "@/lib/case-rules"
+import { recordResponseIfFirst, syncSlaTracking } from "@/server/sla-engine"
 
 export type Actor = { id: string; role: Role }
 type Db = PrismaClient
+
+const SLA_LIST_SELECT = {
+  select: { status: true, responseDue: true, resolutionDue: true, firstResponseAt: true },
+} as const
 
 function parseDueAt(value: string): Date | undefined {
   if (!value) return undefined
@@ -22,6 +27,7 @@ export async function listCases(db: Db, status?: CaseStatusValue) {
     include: {
       client: { select: { id: true, name: true } },
       owner: { select: { id: true, name: true } },
+      sla: SLA_LIST_SELECT,
     },
   })
 }
@@ -32,6 +38,7 @@ export async function getCase(db: Db, id: string) {
     include: {
       client: { select: { id: true, name: true } },
       owner: { select: { id: true, name: true } },
+      sla: true,
       events: {
         orderBy: { createdAt: "asc" },
         include: { actor: { select: { id: true, name: true } } },
@@ -70,6 +77,20 @@ export async function createCase(db: Db, actor: Actor, input: CreateCaseInput) {
         payload: { title: input.title, type: input.type, priority: input.priority },
       },
     })
+
+    // Start the SLA clock if this case type has a profile.
+    const profile = await tx.slaProfile.findUnique({ where: { caseType: input.type } })
+    if (profile) {
+      const opened = created.createdAt.getTime()
+      await tx.slaTracking.create({
+        data: {
+          caseId: created.id,
+          profileId: profile.id,
+          responseDue: new Date(opened + profile.responseMinutes * 60_000),
+          resolutionDue: new Date(opened + profile.resolutionMinutes * 60_000),
+        },
+      })
+    }
     return created
   })
 }
@@ -165,6 +186,10 @@ export async function changeStatus(
       },
     })
 
+    const now = new Date()
+    await recordResponseIfFirst(tx, caseId, actor.id, now)
+    await syncSlaTracking(tx, caseId, now)
+
     return tx.case.findUniqueOrThrow({ where: { id: caseId } })
   })
 }
@@ -173,12 +198,17 @@ export async function addNote(db: Db, actor: Actor, caseId: string, body: string
   const exists = await db.case.count({ where: { id: caseId } })
   if (exists === 0) throw new TRPCError({ code: "NOT_FOUND", message: "Case not found" })
 
-  return db.caseEvent.create({
-    data: {
-      caseId,
-      actorId: actor.id,
-      eventType: "case.note_added",
-      payload: { body },
-    },
+  return db.$transaction(async (tx) => {
+    const now = new Date()
+    const event = await tx.caseEvent.create({
+      data: {
+        caseId,
+        actorId: actor.id,
+        eventType: "case.note_added",
+        payload: { body },
+      },
+    })
+    await recordResponseIfFirst(tx, caseId, actor.id, now)
+    return event
   })
 }
