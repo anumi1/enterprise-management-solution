@@ -1232,6 +1232,24 @@ The `worker:notification` and `worker:kb` scripts pointed to files that do not e
 
 ---
 
+## Demo UI
+
+After signing in, open **Demo** in the navigation (`/demo`). It is a guided tour of the seeded sample data:
+
+| Step | Screen | What to look at |
+|---|---|---|
+| 1 | Dashboard (`/dashboard`) | KPIs, status and priority mix, aging, workload, SLA health |
+| 2 | New case (`/cases/new`) | Case type selects the SLA profile; the clocks start on save |
+| 3 | Cases (`/cases`) | Claim a case, change status, add notes; the timeline records each action |
+| 4 | Case detail | SLA countdown: At risk at 75% of the window, Breached past the deadline |
+| 5 | Knowledge base (`/kb`) | Capture a resolution as a draft; a supervisor publishes it |
+| 6 | Notifications (`/notifications`) | SLA alerts with an unread count |
+| 7 | Admin (`/admin`) | Users, roles, escalation rules, SLA profiles (admins only) |
+
+The tour does not show credentials. Get the seeded sign-in details from whoever set up the environment. The seed password is weak and must be changed before real use.
+
+---
+
 ## Architecture As Built
 
 This diagram shows the services that exist in the code today. The full target design (CDN, AWS, Kubernetes, observability stack) is described in the sections above.
