@@ -29,6 +29,9 @@ export function AppNav() {
             <Link href="/cases/new" className="text-muted-foreground hover:text-foreground">
               New case
             </Link>
+            <Link href="/demo" className="text-muted-foreground hover:text-foreground">
+              Demo
+            </Link>
             <Link href="/notifications" className="text-muted-foreground hover:text-foreground">
               Notifications
               {unread.data ? (

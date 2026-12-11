@@ -7,5 +7,12 @@ export default withAuth({
 
 // Everything under these paths requires a signed-in session.
 export const config = {
-  matcher: ["/dashboard/:path*", "/cases/:path*"],
+  matcher: [
+    "/dashboard/:path*",
+    "/cases/:path*",
+    "/kb/:path*",
+    "/notifications/:path*",
+    "/admin/:path*",
+    "/demo/:path*",
+  ],
 }
